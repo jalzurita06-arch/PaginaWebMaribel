@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
-import { PanelDesplegable, VistaAnimada } from '../components/PanelDesplegable.tsx'
+import { PanelDesplegable, transicionDesplegar, VistaAnimada } from '../components/PanelDesplegable.tsx'
 import { ChevronDown, ChevronUp, Plus } from 'lucide-react'
 import { Aviso } from '../components/Aviso.tsx'
 import { DetalleCliente } from '../components/DetalleCliente.tsx'
@@ -19,6 +20,7 @@ import { useConexion } from '../context/useConexion.ts'
 import { CLAVE_CLIENTES, reemplazarCache } from '../lib/cacheLectura.ts'
 import { coincideCliente } from '../lib/busqueda.ts'
 import { MENSAJE_FALLO_RED } from '../lib/conexion.ts'
+import { mensajeErrorDescarga } from '../lib/errores.ts'
 import { avisoPersistente } from '../lib/feedback.ts'
 import { subirAlInicio } from '../lib/dispositivo.ts'
 import { useDatos } from '../lib/useDatos.ts'
@@ -33,6 +35,15 @@ import {
   type OrdenEstadoCliente,
 } from '../lib/reglas.ts'
 import {
+  armarReporteClientes,
+  FILTROS_CLIENTES_INICIAL,
+  hayFiltroPrendido,
+  textoFiltrosReporte,
+  type FiltrosReporteClientes,
+} from '../lib/reporteClientes.ts'
+import { descargarReporteClientesExcel } from '../lib/reporteClientesExcel.ts'
+import { descargarReporteClientesPdf } from '../lib/reporteClientesPdf.ts'
+import {
   actualizarCliente,
   agregarAbono,
   cambiarEstadoCliente,
@@ -40,7 +51,9 @@ import {
   eliminarCliente,
   listarCanastaCliente,
   listarClientes,
+  listarClientesConItems,
   obtenerCliente,
+  resumenAbonosDe,
   type Cliente,
   type ClienteVenta,
   type EstadoCliente,
@@ -66,6 +79,8 @@ type Vista =
 
 const toque = { scale: 0.97 }
 const consultaPc = '(min-width: 1024px)'
+const botonDescarga =
+  'toque-activo inline-flex min-h-12 w-full touch-manipulation items-center justify-center rounded-full px-4 py-3 text-center text-base [-webkit-tap-highlight-color:transparent] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black disabled:opacity-50'
 
 function usePantallaPc() {
   const [esPc, setEsPc] = useState(() => window.matchMedia(consultaPc).matches)
@@ -108,6 +123,7 @@ export function Clientes() {
   const [ocupado, setOcupado] = useState(false)
   const [cambiandoId, setCambiandoId] = useState<string | null>(null)
   const [menuId, setMenuId] = useState<string | null>(null)
+  const [descargando, setDescargando] = useState(false)
   const accion = useRef(false)
 
   useEffect(() => {
@@ -333,6 +349,46 @@ export function Clientes() {
     evento.preventDefault()
   }
 
+  async function descargarClientes(formato: 'pdf' | 'excel', filtros: FiltrosReporteClientes) {
+    if (!hayFiltroPrendido(filtros)) {
+      mostrar('Elige al menos un filtro para descargar.', 'error')
+      return
+    }
+    if (descargando) return
+    setDescargando(true)
+    const resultado = await listarClientesConItems()
+    if (!resultado.ok) {
+      setDescargando(false)
+      mostrar(resultado.mensaje, 'error')
+      return
+    }
+    const filas = armarReporteClientes(
+      resumenAbonosDe(resultado.datos).map((fila) => ({
+        codigo: fila.codigo,
+        nombre: fila.nombre,
+        estado: fila.estado,
+        saldoFavor: fila.saldo_favor,
+        prendas: fila.prendas,
+        total: fila.total,
+      })),
+      filtros,
+    )
+    if (filas.length === 0) {
+      setDescargando(false)
+      mostrar('Ningún cliente coincide con esos filtros.', 'error')
+      return
+    }
+    const resumenFiltros = textoFiltrosReporte(filtros)
+    try {
+      if (formato === 'excel') await descargarReporteClientesExcel(filas, resumenFiltros)
+      else await descargarReporteClientesPdf(filas, resumenFiltros)
+      mostrar(formato === 'excel' ? 'Excel descargado.' : 'PDF descargado.', 'ok')
+    } catch {
+      mostrar(mensajeErrorDescarga(formato), 'error')
+    }
+    setDescargando(false)
+  }
+
   const sinResultados = !cargandoLista && clientes.length === 0 && aviso?.tono !== 'error'
 
   return (
@@ -481,7 +537,16 @@ export function Clientes() {
           ) : null}
         </div>
         <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] lg:px-10">
-          <div className="mx-auto flex w-full max-w-lg justify-end lg:max-w-6xl">
+          <div className="mx-auto flex w-full max-w-lg items-center justify-end gap-3 lg:max-w-6xl">
+            <div className="pointer-events-auto">
+              <MenuDescargaClientes
+                acento={acento}
+                puedeDescargar={!cargandoLista}
+                descargando={descargando}
+                reducirMovimiento={reducirMovimiento}
+                onDescargar={(formato, filtros) => void descargarClientes(formato, filtros)}
+              />
+            </div>
             <motion.button
               type="button"
               onClick={() => {
@@ -565,6 +630,196 @@ export function Clientes() {
       ) : null}
       </VistaAnimada>
     </Layout>
+  )
+}
+
+function MenuDescargaClientes({
+  acento,
+  puedeDescargar,
+  descargando,
+  reducirMovimiento,
+  onDescargar,
+}: {
+  acento: string
+  puedeDescargar: boolean
+  descargando: boolean
+  reducirMovimiento: boolean | null
+  onDescargar: (formato: 'pdf' | 'excel', filtros: FiltrosReporteClientes) => void
+}) {
+  const panelId = useId()
+  const tituloId = useId()
+  const refBoton = useRef<HTMLButtonElement>(null)
+  const refPanel = useRef<HTMLDivElement>(null)
+  const [abierto, setAbierto] = useState(false)
+  const [filtros, setFiltros] = useState<FiltrosReporteClientes>(FILTROS_CLIENTES_INICIAL)
+  const salto = reducirMovimiento === true
+  const transicion = salto ? { duration: 0 } : transicionDesplegar
+
+  function cerrar() {
+    setAbierto(false)
+  }
+
+  function alternar(clave: keyof FiltrosReporteClientes) {
+    setFiltros((actual) => ({ ...actual, [clave]: !actual[clave] }))
+  }
+
+  function elegir(formato: 'pdf' | 'excel') {
+    onDescargar(formato, filtros)
+    cerrar()
+  }
+
+  useEffect(() => {
+    if (!abierto) return
+    refPanel.current?.querySelector('button')?.focus()
+  }, [abierto])
+
+  useEffect(() => {
+    if (!abierto) return
+    function cerrarTecla(evento: KeyboardEvent) {
+      if (evento.key === 'Escape') cerrar()
+    }
+    window.addEventListener('keydown', cerrarTecla)
+    return () => window.removeEventListener('keydown', cerrarTecla)
+  }, [abierto])
+
+  useEffect(() => {
+    if (!abierto) return
+    const boton = refBoton.current
+    return () => boton?.focus()
+  }, [abierto])
+
+  const panel = createPortal(
+    <AnimatePresence>
+      {abierto ? (
+        <motion.div
+          key="descarga-clientes"
+          className="fixed inset-0 z-50 flex items-end justify-center lg:items-center"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={tituloId}
+          initial={salto ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={salto ? undefined : { opacity: 0 }}
+          transition={transicion}
+        >
+          <button
+            type="button"
+            aria-label="Cerrar descarga"
+            onClick={cerrar}
+            className="absolute inset-0 bg-black/25"
+          />
+          <motion.div
+            ref={refPanel}
+            id={panelId}
+            role="group"
+            aria-label="Descargar clientes"
+            initial={salto ? false : { opacity: 0, y: 28 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={salto ? undefined : { opacity: 0, y: 28 }}
+            transition={transicion}
+            className="relative z-10 mx-auto flex max-h-[min(92dvh,40rem)] w-full max-w-md flex-col gap-3 overflow-y-auto rounded-t-3xl bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-md lg:rounded-3xl lg:p-5"
+          >
+            <p id={tituloId} className="px-2 pb-1 text-sm text-black/60">
+              Quién entra en el archivo
+            </p>
+            <InterruptorFiltro
+              etiqueta="Activo"
+              prendido={filtros.activo}
+              acento={acento}
+              onAlternar={() => alternar('activo')}
+            />
+            <InterruptorFiltro
+              etiqueta="Inactivo"
+              prendido={filtros.inactivo}
+              acento={acento}
+              onAlternar={() => alternar('inactivo')}
+            />
+            <InterruptorFiltro
+              etiqueta="Con canasta"
+              prendido={filtros.conCanasta}
+              acento={acento}
+              onAlternar={() => alternar('conCanasta')}
+            />
+            <p className="px-2 text-sm text-black/60">Descargar como</p>
+            <button
+              type="button"
+              disabled={descargando}
+              onClick={() => elegir('pdf')}
+              className={`${botonDescarga} bg-black text-white`}
+            >
+              PDF
+            </button>
+            <button
+              type="button"
+              disabled={descargando}
+              onClick={() => elegir('excel')}
+              className={`${botonDescarga} bg-black/5`}
+            >
+              Excel
+            </button>
+          </motion.div>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>,
+    document.body,
+  )
+
+  return (
+    <div className="relative">
+      <button
+        ref={refBoton}
+        type="button"
+        disabled={!puedeDescargar || descargando}
+        aria-expanded={abierto}
+        aria-controls={panelId}
+        aria-haspopup="dialog"
+        onClick={() => (abierto ? cerrar() : setAbierto(true))}
+        className={`${botonDescarga} justify-between gap-2 bg-white px-5 text-black shadow-sm`}
+      >
+        Descargar
+        {abierto ? <ChevronUp aria-hidden size={18} /> : <ChevronDown aria-hidden size={18} />}
+      </button>
+      {panel}
+    </div>
+  )
+}
+
+function InterruptorFiltro({
+  etiqueta,
+  prendido,
+  acento,
+  onAlternar,
+}: {
+  etiqueta: string
+  prendido: boolean
+  acento: string
+  onAlternar: () => void
+}) {
+  const reducirMovimiento = useReducedMotion()
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={prendido}
+      onClick={onAlternar}
+      className="flex min-h-16 w-full touch-manipulation items-center justify-between rounded-full px-5 text-left text-lg [-webkit-tap-highlight-color:transparent] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
+      style={{ backgroundColor: prendido ? acento : '#F5F0E8' }}
+    >
+      <span>{etiqueta}</span>
+      <span
+        className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full ${
+          prendido ? 'bg-black' : 'bg-black/20'
+        }`}
+      >
+        <motion.span
+          aria-hidden
+          className="inline-block size-6 rounded-full bg-white"
+          initial={false}
+          animate={{ x: prendido ? 28 : 4 }}
+          transition={reducirMovimiento ? { duration: 0 } : { duration: 0.15 }}
+        />
+      </span>
+    </button>
   )
 }
 
