@@ -414,7 +414,7 @@ export function Clientes() {
             <label className="text-sm" htmlFor={idBusqueda}>
               Buscar
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-nowrap items-center gap-2">
               <input
                 id={idBusqueda}
                 type="search"
@@ -422,13 +422,20 @@ export function Clientes() {
                 value={busqueda}
                 placeholder="Código o nombre"
                 onChange={(evento) => setBusqueda(evento.target.value)}
-                className="min-w-0 flex-1 rounded-full bg-white px-4 py-2.5 text-sm shadow-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black lg:px-5 lg:py-4 lg:text-base"
+                className="min-w-0 flex-1 rounded-full bg-white px-3 py-2.5 text-sm shadow-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black lg:px-5 lg:py-4 lg:text-base"
               />
               <BotonOrdenEstado
                 chico
                 className="lg:hidden"
                 orden={ordenEstado}
                 onAlternar={() => setOrdenEstado(ordenEstado === 'activos' ? 'inactivos' : 'activos')}
+              />
+              <MenuDescargaClientes
+                acento={acento}
+                puedeDescargar={!cargandoLista}
+                descargando={descargando}
+                reducirMovimiento={reducirMovimiento}
+                onDescargar={(formato, filtros) => void descargarClientes(formato, filtros)}
               />
             </div>
           </form>
@@ -538,15 +545,6 @@ export function Clientes() {
         </div>
         <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] lg:px-10">
           <div className="mx-auto flex w-full max-w-lg items-center justify-end gap-3 lg:max-w-6xl">
-            <div className="pointer-events-auto">
-              <MenuDescargaClientes
-                acento={acento}
-                puedeDescargar={!cargandoLista}
-                descargando={descargando}
-                reducirMovimiento={reducirMovimiento}
-                onDescargar={(formato, filtros) => void descargarClientes(formato, filtros)}
-              />
-            </div>
             <motion.button
               type="button"
               onClick={() => {
@@ -765,7 +763,7 @@ function MenuDescargaClientes({
   )
 
   return (
-    <div className="relative">
+    <div className="relative shrink-0">
       <button
         ref={refBoton}
         type="button"
@@ -774,7 +772,7 @@ function MenuDescargaClientes({
         aria-controls={panelId}
         aria-haspopup="dialog"
         onClick={() => (abierto ? cerrar() : setAbierto(true))}
-        className={`${botonDescarga} justify-between gap-2 bg-white px-5 text-black shadow-sm`}
+        className="toque-activo inline-flex min-h-11 shrink-0 touch-manipulation items-center justify-center gap-1 whitespace-nowrap rounded-full bg-white px-3 py-2 text-center text-sm shadow-sm [-webkit-tap-highlight-color:transparent] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black disabled:opacity-50 lg:min-h-12 lg:px-5 lg:text-base"
       >
         Descargar
         {abierto ? <ChevronUp aria-hidden size={18} /> : <ChevronDown aria-hidden size={18} />}
@@ -842,7 +840,7 @@ function BotonOrdenEstado({
       aria-label={activosPrimero ? 'Mostrar inactivos primero' : 'Mostrar activos primero'}
       title={activosPrimero ? 'Inactivos primero' : 'Activos primero'}
       className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-black/10 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black ${
-        chico ? 'min-h-10 gap-0.5 px-2.5 text-xs' : 'min-h-11 gap-1 px-3 text-sm'
+        chico ? 'min-h-11 gap-0.5 px-2.5 text-xs' : 'min-h-11 gap-1 px-3 text-sm'
       } ${className}`}
     >
       Estado
