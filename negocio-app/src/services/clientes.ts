@@ -10,8 +10,8 @@ import {
   fechaDiaLocal,
   ordenarPorCanasta,
   saldoPendiente,
-  saldoTrasEditarAbono,
   sumarAbono,
+  totalAbonado,
   totalCanasta,
   totalPrendas,
 } from '../lib/reglas.ts'
@@ -393,8 +393,13 @@ export async function agregarAbono(
   try {
     const actual = await filaCliente(db, clienteId)
     if (!actual.ok) return actual
+    const historial = await listaAbonosDe(db, clienteId)
+    if (!historial.ok) return historial
 
-    const nuevoSaldo = sumarAbono(actual.datos.cliente.saldo_favor, montoRedondeado)
+    const nuevoSaldo =
+      historial.datos.length > 0
+        ? totalAbonado([...historial.datos, { monto: montoRedondeado }])
+        : sumarAbono(actual.datos.cliente.saldo_favor, montoRedondeado)
     const cambios: { saldo_favor: number; estado?: EstadoCliente } = { saldo_favor: nuevoSaldo }
     if (actual.datos.cliente.estado === 'inactivo' && nuevoSaldo > 0) {
       cambios.estado = 'activo'
@@ -449,23 +454,7 @@ export async function listarAbonos(clienteId: string): Promise<Resultado<Abono[]
   if (!esUuid(clienteId)) return { ok: false, mensaje: MENSAJE_NO_ENCONTRADO }
   const db = preparar()
   if (esFallo(db)) return db
-
-  try {
-    const { data, error } = await db
-      .from('abonos')
-      .select('id, fecha, monto')
-      .eq('cliente_id', clienteId)
-      .order('fecha', { ascending: false })
-      .limit(LIMITE_ABONOS)
-    if (error) return { ok: false, mensaje: mensajeErrorCliente(error, 'cargar los abonos') }
-
-    const abonos = leerAbonos(data)
-    if (!abonos) return { ok: false, mensaje: 'No se pudo leer la lista de abonos.' }
-    abonos.sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0))
-    return { ok: true, datos: abonos }
-  } catch (error) {
-    return { ok: false, mensaje: mensajeErrorCliente(error, 'cargar los abonos') }
-  }
+  return listaAbonosDe(db, clienteId)
 }
 
 /** Abonos de varias clientas, el más reciente primero. Quien no aparece no tiene abonos. */
@@ -541,7 +530,7 @@ async function cargarTodosLosAbonos(): Promise<Resultado<FilasAbonoTodas>> {
   }
 }
 
-/** Corrige monto y fecha de un abono y mueve el saldo por la diferencia. No crea una devolución. */
+/** Corrige monto y fecha de un abono y deja el saldo a favor igual a la suma de los abonos. */
 export async function editarAbono(
   clienteId: string,
   abonoId: string,
@@ -562,22 +551,17 @@ export async function editarAbono(
     if (!actual.ok) return actual
     const guardado = await filaAbono(db, clienteId, abonoId)
     if (!guardado.ok) return guardado
+    const historial = await listaAbonosDe(db, clienteId)
+    if (!historial.ok) return historial
 
     if (guardado.datos.abono.monto === montoRedondeado && guardado.datos.abono.fecha === fecha) {
       return { ok: true, datos: actual.datos.cliente }
     }
 
-    const nuevoSaldo = saldoTrasEditarAbono(
-      actual.datos.cliente.saldo_favor,
-      guardado.datos.abono.monto,
-      montoRedondeado,
+    const siguientes = historial.datos.map((abono) =>
+      abono.id === abonoId ? { ...abono, monto: montoRedondeado } : abono,
     )
-    if (nuevoSaldo == null) {
-      return {
-        ok: false,
-        mensaje: 'No se puede bajar tanto el abono. El saldo a favor no puede quedar en negativo.',
-      }
-    }
+    const nuevoSaldo = totalAbonado(siguientes)
 
     const cambios: { saldo_favor: number; estado?: EstadoCliente } = { saldo_favor: nuevoSaldo }
     if (actual.datos.cliente.estado === 'inactivo' && nuevoSaldo > 0) {
@@ -638,7 +622,7 @@ export async function editarAbono(
   }
 }
 
-/** Quita un abono y resta su monto del saldo. No crea una devolución. */
+/** Quita un abono y deja el saldo a favor igual a la suma de los que quedan. */
 export async function borrarAbono(clienteId: string, abonoId: string): Promise<Resultado<Cliente>> {
   const db = preparar()
   if (esFallo(db)) return db
@@ -648,14 +632,10 @@ export async function borrarAbono(clienteId: string, abonoId: string): Promise<R
     if (!actual.ok) return actual
     const guardado = await filaAbono(db, clienteId, abonoId)
     if (!guardado.ok) return guardado
+    const historial = await listaAbonosDe(db, clienteId)
+    if (!historial.ok) return historial
 
-    const nuevoSaldo = saldoTrasEditarAbono(actual.datos.cliente.saldo_favor, guardado.datos.abono.monto, 0)
-    if (nuevoSaldo == null) {
-      return {
-        ok: false,
-        mensaje: 'No se puede borrar el abono. El saldo a favor no puede quedar en negativo.',
-      }
-    }
+    const nuevoSaldo = totalAbonado(historial.datos.filter((abono) => abono.id !== abonoId))
 
     const { data: abonoBorrado, error: errorAbono } = await db
       .from('abonos')
@@ -823,6 +803,25 @@ async function filaCliente(
     return { ok: false, mensaje: MENSAJE_NO_ENCONTRADO }
   }
   return { ok: true, datos: { cliente, saldoCrudo } }
+}
+
+async function listaAbonosDe(db: SupabaseClient, clienteId: string): Promise<Resultado<Abono[]>> {
+  try {
+    const { data, error } = await db
+      .from('abonos')
+      .select('id, fecha, monto')
+      .eq('cliente_id', clienteId)
+      .order('fecha', { ascending: false })
+      .limit(LIMITE_ABONOS)
+    if (error) return { ok: false, mensaje: mensajeErrorCliente(error, 'cargar los abonos') }
+
+    const abonos = leerAbonos(data)
+    if (!abonos) return { ok: false, mensaje: 'No se pudo leer la lista de abonos.' }
+    abonos.sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0))
+    return { ok: true, datos: abonos }
+  } catch (error) {
+    return { ok: false, mensaje: mensajeErrorCliente(error, 'cargar los abonos') }
+  }
 }
 
 async function filaAbono(

@@ -111,6 +111,14 @@ describe('armarReporteCanasta', () => {
     const filas = armarReporteCanasta([bel, ana], { a: [{ monto: 1 }] })
     expect(filas.map((fila) => fila.codigo)).toEqual(['BEL', 'ANA'])
   })
+
+  it('si el saldo a favor no coincide con los abonos, Abonado y Saldo siguen la lista', () => {
+    const filas = armarReporteCanasta(
+      [{ ...ana, total: 73.5, saldoFavor: 21.5, saldo: 52, prendas: 15 }],
+      { a: [{ monto: 25 }, { monto: 40 }] },
+    )
+    expect(filas[0]).toMatchObject({ abonado: 65, saldo: 8.5, montos: [25, 40] })
+  })
 })
 
 describe('totalesReporteCanasta', () => {
