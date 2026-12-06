@@ -4,6 +4,7 @@ import {
   agruparPorPrecio,
   abonoTrasCerrarCanasta,
   calcularEnvio,
+  canastaTrasCambioSaldoFavor,
   cierreAlEliminarCanasta,
   excedenteAbono,
   fechaDiaLocal,
@@ -369,5 +370,39 @@ describe('totalesCanastasAbiertas', () => {
 
   it('queda en cero cuando no hay canastas abiertas', () => {
     expect(totalesCanastasAbiertas([])).toEqual({ total: 0, saldo: 0, prendas: 0 })
+  })
+})
+
+describe('canastaTrasCambioSaldoFavor', () => {
+  const canasta = {
+    clienteId: 'c1',
+    total: 20,
+    saldoFavor: 5,
+    saldo: 15,
+    prendas: 2,
+  }
+
+  it('sube el abonado y baja el saldo si el saldo a favor aumenta', () => {
+    expect(canastaTrasCambioSaldoFavor(canasta, 8)).toEqual({
+      ...canasta,
+      saldoFavor: 8,
+      saldo: 12,
+    })
+  })
+
+  it('deja el saldo en 0 si el abono cubre el total', () => {
+    expect(canastaTrasCambioSaldoFavor(canasta, 25)).toEqual({
+      ...canasta,
+      saldoFavor: 25,
+      saldo: 0,
+    })
+  })
+
+  it('no deja el saldo a favor en negativo y no toca el total', () => {
+    expect(canastaTrasCambioSaldoFavor(canasta, -3)).toEqual({
+      ...canasta,
+      saldoFavor: 0,
+      saldo: 20,
+    })
   })
 })
