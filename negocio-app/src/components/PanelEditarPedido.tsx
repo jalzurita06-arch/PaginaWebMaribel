@@ -6,7 +6,7 @@ import { Aviso } from './Aviso.tsx'
 import { secciones } from '../config/secciones.ts'
 import { CLAVE_PRECIOS } from '../lib/cacheLectura.ts'
 import { formatearDolares, redondear2 } from '../lib/dinero.ts'
-import { agruparPorPrecio, type GrupoPrecio, type ItemCanasta } from '../lib/reglas.ts'
+import { agruparPorPrecio, totalCanasta, type GrupoPrecio, type ItemCanasta } from '../lib/reglas.ts'
 import { useDatos } from '../lib/useDatos.ts'
 import { transicionDesplegar } from './PanelDesplegable.tsx'
 import { editarPedidoFecha, leerCantidadEntera, textoCantidadEntera } from '../services/canasta.ts'
@@ -97,7 +97,7 @@ export function PanelEditarPedido({
   if (!pedido) return null
 
   const totalPrendas = lineas.reduce((acc, l) => acc + l.cantidad, 0)
-  const totalMonto = redondear2(lineas.reduce((acc, l) => acc + l.precio * l.cantidad, 0))
+  const totalMonto = totalCanasta(lineas)
   const gruposOrdenados = [...agruparPorPrecio(lineas)].sort((a, b) => a.precio - b.precio)
   const preciosOrdenados = [...(catalogoPrecios ?? [])].sort((a, b) => a.valor - b.valor)
   const cantidadActual = leerCantidadEntera(textoCantidad)
@@ -160,6 +160,10 @@ export function PanelEditarPedido({
 
   async function handleGuardar() {
     if (!pedido || guardando) return
+    if (lineas.length === 0) {
+      setErrorGuardado('Agrega al menos una prenda. Para quitar el pedido, usa borrar compra.')
+      return
+    }
     setErrorGuardado(null)
     setGuardando(true)
 

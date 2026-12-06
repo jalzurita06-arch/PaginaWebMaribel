@@ -14,7 +14,14 @@ import { useBurbuja } from '../context/useBurbuja.ts'
 import { useConexion } from '../context/useConexion.ts'
 import { abonoAtrasado } from '../lib/abonoAtrasado.ts'
 import { coincideCliente } from '../lib/busqueda.ts'
-import { CLAVE_FECHAS_ABONO, CLAVE_RESUMEN_ABONOS, claveDetalleAbono, leerCache, reemplazarCache } from '../lib/cacheLectura.ts'
+import {
+  CLAVE_FECHAS_ABONO,
+  CLAVE_RESUMEN_ABONOS,
+  claveDetalleAbono,
+  invalidarCachesTrasCambio,
+  leerCache,
+  reemplazarCache,
+} from '../lib/cacheLectura.ts'
 import { subirAlInicio } from '../lib/dispositivo.ts'
 import { avisoPersistente } from '../lib/feedback.ts'
 import { useDatos } from '../lib/useDatos.ts'
@@ -216,6 +223,7 @@ export function Abonos({
     const lista = await listarAbonos(cliente.id)
     setOcupado(false)
     epocaDetalle.current += 1
+    invalidarCachesTrasCambio(cliente.id, { conservar: [claveDetalleAbono(cliente.id)] })
     setRecargaLista((valor) => valor + 1)
     setCliente(resultado.datos)
     setModo(null)
@@ -254,6 +262,7 @@ export function Abonos({
     const lista = await listarAbonos(cliente.id)
     setOcupado(false)
     epocaDetalle.current += 1
+    invalidarCachesTrasCambio(cliente.id, { conservar: [claveDetalleAbono(cliente.id)] })
     setRecargaLista((valor) => valor + 1)
     setCliente(resultado.datos)
     setModo(null)
@@ -292,6 +301,7 @@ export function Abonos({
     const lista = await listarAbonos(cliente.id)
     setOcupado(false)
     epocaDetalle.current += 1
+    invalidarCachesTrasCambio(cliente.id, { conservar: [claveDetalleAbono(cliente.id)] })
     setRecargaLista((valor) => valor + 1)
     setCliente(resultado.datos)
     setAbonoBorrar(null)

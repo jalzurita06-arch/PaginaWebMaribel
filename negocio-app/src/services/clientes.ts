@@ -519,6 +519,7 @@ async function cargarTodosLosAbonos(): Promise<Resultado<FilasAbonoTodas>> {
     const { data, error } = await db
       .from('abonos')
       .select('id, cliente_id, fecha, monto')
+      .order('fecha', { ascending: false })
       .limit(LIMITE_ABONOS)
     if (error) return { ok: false, mensaje: mensajeErrorCliente(error, 'cargar los abonos') }
     const filas = leerAbonosConCliente(data)

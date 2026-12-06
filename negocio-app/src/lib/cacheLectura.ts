@@ -52,6 +52,7 @@ export function guardarCache<T>(clave: string, datos: T): void {
 /** Guarda el dato nuevo y descarta una lectura que todavía no había vuelto. */
 export function reemplazarCache<T>(clave: string, datos: T): void {
   serie.set(clave, (serie.get(clave) ?? 0) + 1)
+  vuelos.delete(clave)
   guardarCache(clave, datos)
 }
 
@@ -60,11 +61,37 @@ export function borrarCache(clave: string): void {
   serie.set(clave, (serie.get(clave) ?? 0) + 1)
   memoria.delete(clave)
   escritos.delete(clave)
+  vuelos.delete(clave)
   try {
     localStorage.removeItem(PREFIJO + clave)
   } catch {
     // Sin almacenamiento local no hay nada que borrar.
   }
+}
+
+const CLAVES_LISTAS = [
+  CLAVE_CLIENTES,
+  CLAVE_RESUMEN_ABONOS,
+  CLAVE_FECHAS_ABONO,
+  CLAVE_CANASTAS,
+  CLAVE_ABONOS_CANASTA,
+] as const
+
+/**
+ * Tras un cambio de dinero o canasta, las otras pantallas no reutilizan
+ * listas viejas de localStorage.
+ */
+export function invalidarCachesTrasCambio(
+  clienteId?: string,
+  opciones?: { conservar?: readonly string[] },
+): void {
+  const conservar = new Set(opciones?.conservar ?? [])
+  for (const clave of CLAVES_LISTAS) {
+    if (!conservar.has(clave)) borrarCache(clave)
+  }
+  if (!clienteId) return
+  if (!conservar.has(claveDetalleAbono(clienteId))) borrarCache(claveDetalleAbono(clienteId))
+  if (!conservar.has(claveCanastaCliente(clienteId))) borrarCache(claveCanastaCliente(clienteId))
 }
 
 /** Borra listas guardadas. Una respuesta que todavía viajaba no vuelve a escribir. */

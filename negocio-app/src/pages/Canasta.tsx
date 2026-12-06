@@ -23,6 +23,7 @@ import {
   CLAVE_ENVIOS,
   borrarCache,
   claveDetalleAbono,
+  invalidarCachesTrasCambio,
   leerCache,
   pedirDatos,
   reemplazarCache,
@@ -223,6 +224,10 @@ export function Canasta() {
   }
 
   function aplicarAbonoEnCanasta(cliente: Cliente, total: number, abonos: Abono[]) {
+    generacion.current += 1
+    invalidarCachesTrasCambio(cliente.id, {
+      conservar: [CLAVE_CANASTAS, CLAVE_ABONOS_CANASTA, claveDetalleAbono(cliente.id)],
+    })
     setCanastas((actual) => {
       const siguientes = actual.map((fila) =>
         fila.clienteId === cliente.id ? canastaTrasCambioSaldoFavor(fila, cliente.saldo_favor) : fila,
@@ -261,6 +266,7 @@ export function Canasta() {
     }
     setPedidoBorrar(null)
     mostrar('Compra borrada.', 'ok')
+    invalidarCachesTrasCambio(pedidoBorrar.clienteId)
     setRecarga((valor) => valor + 1)
   }
 
@@ -459,6 +465,7 @@ export function Canasta() {
       return siguientesEnvios
     })
     generacion.current += 1
+    invalidarCachesTrasCambio(canasta.clienteId, { conservar: [CLAVE_CANASTAS, CLAVE_ABONOS_CANASTA] })
     if (siguientesCanastas) reemplazarCache(CLAVE_CANASTAS, siguientesCanastas)
     if (siguientesEnvios) reemplazarCache(CLAVE_ENVIOS, siguientesEnvios)
     setAbonosPorCliente((actual) => {
@@ -517,6 +524,7 @@ export function Canasta() {
       return siguientesCanastas
     })
     generacion.current += 1
+    invalidarCachesTrasCambio(canasta.clienteId, { conservar: [CLAVE_CANASTAS, CLAVE_ABONOS_CANASTA] })
     if (siguientesCanastas) reemplazarCache(CLAVE_CANASTAS, siguientesCanastas)
     setAbonosPorCliente((actual) => {
       const siguientes = { ...actual }
@@ -743,8 +751,10 @@ export function Canasta() {
         abierto={pedidoEdicion != null}
         onCerrar={() => setPedidoEdicion(null)}
         onGuardado={() => {
+          const clienteId = pedidoEdicion?.clienteId
           setPedidoEdicion(null)
           mostrar('Pedido actualizado.', 'ok')
+          if (clienteId) invalidarCachesTrasCambio(clienteId)
           setRecarga((valor) => valor + 1)
         }}
       />
