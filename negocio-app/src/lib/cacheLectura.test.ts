@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  CLAVE_CANASTAS,
+  CLAVE_CLIENTES,
+  CLAVE_RESUMEN_ABONOS,
   borrarCache,
+  claveCanastaCliente,
+  claveDetalleAbono,
   guardarCache,
+  invalidarCachesTrasCambio,
   leerCache,
   olvidarDatosGuardados,
   pedirDatos,
@@ -114,5 +120,66 @@ describe('cache de lecturas', () => {
     expect(a).toEqual({ ok: true, datos: 'lista' })
     expect(b).toEqual({ ok: true, datos: 'lista' })
     expect(llamadas).toBe(1)
+  })
+
+  it('después de reemplazar, una lectura nueva usa el dato nuevo y no el vuelo viejo', async () => {
+    let resolverViejo: (valor: { ok: true; datos: number }) => void = () => {}
+    const viejo = new Promise<{ ok: true; datos: number }>((resolver) => {
+      resolverViejo = resolver
+    })
+
+    const lectura = pedirDatos('lista', () => viejo)
+    reemplazarCache('lista', 9)
+    const siguiente = await pedirDatos('lista', async () => ({ ok: true as const, datos: 3 }))
+    resolverViejo({ ok: true, datos: 1 })
+    await lectura
+
+    expect(siguiente).toEqual({ ok: true, datos: 9 })
+    expect(leerCache<number>('lista')).toBe(9)
+  })
+
+  it('después de borrar, una lectura nueva vuelve a pedir y no espera el vuelo viejo', async () => {
+    let resolverViejo: (valor: { ok: true; datos: number }) => void = () => {}
+    const viejo = new Promise<{ ok: true; datos: number }>((resolver) => {
+      resolverViejo = resolver
+    })
+
+    const lectura = pedirDatos('lista', () => viejo)
+    borrarCache('lista')
+    const siguiente = await pedirDatos('lista', async () => ({ ok: true as const, datos: 4 }))
+    resolverViejo({ ok: true, datos: 1 })
+    await lectura
+
+    expect(siguiente).toEqual({ ok: true, datos: 4 })
+    expect(leerCache<number>('lista')).toBe(4)
+  })
+})
+
+describe('invalidarCachesTrasCambio', () => {
+  it('borra las listas y, si hay clienta, su canasta y su detalle de abonos', () => {
+    const id = 'cli-1'
+    guardarCache(CLAVE_CLIENTES, [{ id }])
+    guardarCache(CLAVE_CANASTAS, [{ clienteId: id }])
+    guardarCache(CLAVE_RESUMEN_ABONOS, [{ id }])
+    guardarCache(claveDetalleAbono(id), { abonos: [] })
+    guardarCache(claveCanastaCliente(id), [{ precio: 5, cantidad: 1 }])
+
+    invalidarCachesTrasCambio(id)
+
+    expect(leerCache(CLAVE_CLIENTES)).toBeNull()
+    expect(leerCache(CLAVE_CANASTAS)).toBeNull()
+    expect(leerCache(CLAVE_RESUMEN_ABONOS)).toBeNull()
+    expect(leerCache(claveDetalleAbono(id))).toBeNull()
+    expect(leerCache(claveCanastaCliente(id))).toBeNull()
+  })
+
+  it('deja las claves que la pantalla acaba de reescribir', () => {
+    guardarCache(CLAVE_CANASTAS, [{ clienteId: 'a' }])
+    guardarCache(CLAVE_CLIENTES, [{ id: 'a' }])
+
+    invalidarCachesTrasCambio('a', { conservar: [CLAVE_CANASTAS] })
+
+    expect(leerCache(CLAVE_CANASTAS)).toEqual([{ clienteId: 'a' }])
+    expect(leerCache(CLAVE_CLIENTES)).toBeNull()
   })
 })

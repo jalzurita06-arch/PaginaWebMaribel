@@ -4,6 +4,7 @@ import {
   editarPedidoFecha,
   leerCantidadEntera,
   mensajeErrorCanasta,
+  payloadRestaurarPedido,
   prepararItemsCanasta,
   textoCantidadEntera,
 } from './canasta.ts'
@@ -92,6 +93,32 @@ describe('editarPedidoFecha', () => {
       ok: false,
       mensaje: 'La cantidad debe ser un entero mayor que 0.',
     })
+  })
+})
+
+describe('payloadRestaurarPedido', () => {
+  it('devuelve las mismas prendas con el cliente, para reinsertarlas si el guardado falla', () => {
+    expect(
+      payloadRestaurarPedido('cli-1', [
+        { id: 'a', precio: 5, cantidad: 2, created_at: '2026-10-17T12:00:00-05:00' },
+        { id: 'b', precio: 9, cantidad: 1, created_at: '2026-10-17T12:00:00-05:00' },
+      ]),
+    ).toEqual([
+      {
+        id: 'a',
+        cliente_id: 'cli-1',
+        precio: 5,
+        cantidad: 2,
+        created_at: '2026-10-17T12:00:00-05:00',
+      },
+      {
+        id: 'b',
+        cliente_id: 'cli-1',
+        precio: 9,
+        cantidad: 1,
+        created_at: '2026-10-17T12:00:00-05:00',
+      },
+    ])
   })
 })
 

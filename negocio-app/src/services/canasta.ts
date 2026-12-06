@@ -15,6 +15,29 @@ const MENSAJE_CONFIG = 'Faltan los datos de conexión. Revisa la configuración 
 const MENSAJE_ITEMS = 'La cantidad debe ser un entero mayor que 0.'
 const MENSAJE_PRECIO = 'Cada prenda necesita un precio mayor que 0.'
 const MENSAJE_VACIO = 'Agrega al menos una prenda.'
+const MENSAJE_PEDIDO_SIN_RESTAURAR =
+  'El pedido no se guardó y no se pudo dejar las prendas como estaban. Revisa a la clienta antes de intentar de nuevo.'
+
+type FilaPedidoFecha = {
+  id: string
+  precio: number
+  cantidad: number
+  created_at: string
+}
+
+/** Filas para devolver un día de compra si el insert posterior falla. */
+export function payloadRestaurarPedido(
+  clienteId: string,
+  items: FilaPedidoFecha[],
+): Array<{ id: string; cliente_id: string; precio: number; cantidad: number; created_at: string }> {
+  return items.map((item) => ({
+    id: item.id,
+    cliente_id: clienteId,
+    precio: item.precio,
+    cantidad: item.cantidad,
+    created_at: item.created_at,
+  }))
+}
 
 type ErrorDatos = { code?: string; message?: string }
 
@@ -169,11 +192,9 @@ export async function editarPedidoFecha(
 
     if (error) return { ok: false, mensaje: mensajeErrorCanasta(error, 'cargar el pedido') }
 
-    const filas = Array.isArray(data) ? (data as Array<{ id: string; created_at: string }>) : []
-    const itemsDeFecha = filas.filter((fila) => {
-      if (typeof fila.created_at !== 'string') return false
-      return fechaDiaLocal(fila.created_at) === fechaLimpia
-    })
+    const filas = leerFilasPedido(data)
+    if (!filas) return { ok: false, mensaje: 'No se pudo leer la canasta.' }
+    const itemsDeFecha = filas.filter((fila) => fechaDiaLocal(fila.created_at) === fechaLimpia)
 
     const idsParaBorrar = itemsDeFecha.map((f) => f.id)
     const fechaOriginal = itemsDeFecha[0]?.created_at ?? `${fechaLimpia}T12:00:00-05:00`
@@ -201,6 +222,12 @@ export async function editarPedidoFecha(
 
       const { error: errorInsert } = await db.from('canasta_items').insert(nuevasFilas)
       if (errorInsert) {
+        if (itemsDeFecha.length > 0) {
+          const { error: errorRollback } = await db
+            .from('canasta_items')
+            .insert(payloadRestaurarPedido(clienteId, itemsDeFecha))
+          if (errorRollback) return { ok: false, mensaje: MENSAJE_PEDIDO_SIN_RESTAURAR }
+        }
         return { ok: false, mensaje: mensajeErrorCanasta(errorInsert, 'guardar prendas actualizadas') }
       }
     }
@@ -242,6 +269,28 @@ function esFallo(
   valor: { ok: false; mensaje: string } | SupabaseClient,
 ): valor is { ok: false; mensaje: string } {
   return 'mensaje' in valor
+}
+
+function leerFilasPedido(data: unknown): FilaPedidoFecha[] | null {
+  if (!Array.isArray(data)) return null
+  const filas: FilaPedidoFecha[] = []
+  for (const valor of data) {
+    if (typeof valor !== 'object' || valor === null) return null
+    const fila = valor as Record<string, unknown>
+    const precio = Number(fila.precio)
+    const cantidad = Number(fila.cantidad)
+    if (
+      typeof fila.id !== 'string' ||
+      typeof fila.created_at !== 'string' ||
+      !fila.created_at ||
+      !Number.isFinite(precio) ||
+      !Number.isInteger(cantidad)
+    ) {
+      return null
+    }
+    filas.push({ id: fila.id, precio: redondear2(precio), cantidad, created_at: fila.created_at })
+  }
+  return filas
 }
 
 function leerFilas(data: unknown): FilaCanasta[] | null {

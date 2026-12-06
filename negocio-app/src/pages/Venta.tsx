@@ -21,6 +21,7 @@ import {
   CLAVE_PRECIOS,
   claveCanastaCliente,
   guardarCache,
+  invalidarCachesTrasCambio,
   leerCache,
   olvidarDatosGuardados,
   pedirDatos,
@@ -246,6 +247,7 @@ export function Venta({
       mostrar(resultado.mensaje, 'error')
       return
     }
+    invalidarCachesTrasCambio(resultado.datos.id, { conservar: [CLAVE_CLIENTES] })
     anotarCliente(resultado.datos)
     setBloqueo(null)
     mostrar(
@@ -295,6 +297,7 @@ export function Venta({
       return
     }
     const id = confirmacion.cliente.id
+    invalidarCachesTrasCambio(id, { conservar: [CLAVE_CLIENTES] })
     publicarClientes(listaClientesLocal().filter((item) => item.id !== id))
     if (cliente?.id === id) {
       setCliente(null)
@@ -424,6 +427,7 @@ export function Venta({
     }
     const venta = lineas.map((linea) => ({ precio: linea.precio, cantidad: linea.cantidad }))
     guardarMenuVenta(cliente.id, venta)
+    invalidarCachesTrasCambio(cliente.id)
     mostrar('Venta guardada.', 'ok')
     setVentaConfirmada(venta)
     setLineas([])

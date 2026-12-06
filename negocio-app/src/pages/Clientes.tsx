@@ -17,7 +17,7 @@ import { Layout } from '../components/Layout.tsx'
 import { secciones } from '../config/secciones.ts'
 import { useBurbuja } from '../context/useBurbuja.ts'
 import { useConexion } from '../context/useConexion.ts'
-import { CLAVE_CLIENTES, reemplazarCache } from '../lib/cacheLectura.ts'
+import { CLAVE_CLIENTES, invalidarCachesTrasCambio, reemplazarCache } from '../lib/cacheLectura.ts'
 import { coincideCliente } from '../lib/busqueda.ts'
 import { MENSAJE_FALLO_RED } from '../lib/conexion.ts'
 import { mensajeErrorDescarga } from '../lib/errores.ts'
@@ -201,6 +201,7 @@ export function Clientes() {
     if (!resultado.ok) return resultado
 
     setVista({ nombre: 'lista' })
+    invalidarCachesTrasCambio(resultado.datos.id, { conservar: [CLAVE_CLIENTES] })
     publicarLista([...listaLocal(), { ...resultado.datos, prendas: 0 }])
     mostrar(
       datos.abonoInicial == null
@@ -222,6 +223,7 @@ export function Clientes() {
     if (!resultado.ok) return resultado
 
     setVista({ nombre: 'detalle', cliente: resultado.datos })
+    invalidarCachesTrasCambio(resultado.datos.id, { conservar: [CLAVE_CLIENTES] })
     anotarCliente(resultado.datos)
     mostrar('Cliente actualizado.', 'ok')
     return resultado
@@ -245,6 +247,7 @@ export function Clientes() {
       mostrar(resultado.mensaje, 'error')
       return
     }
+    invalidarCachesTrasCambio(resultado.datos.id, { conservar: [CLAVE_CLIENTES] })
     anotarCliente(resultado.datos)
     setVista((actual) => {
       if (
@@ -312,6 +315,7 @@ export function Clientes() {
     setOcupado(false)
     if (!resultado.ok) return resultado
 
+    invalidarCachesTrasCambio(resultado.datos.id, { conservar: [CLAVE_CLIENTES] })
     anotarCliente(resultado.datos)
     setVista({ nombre: 'lista' })
     const reactivo = estabaInactivo && resultado.datos.estado === 'activo'
@@ -341,6 +345,7 @@ export function Clientes() {
       return
     }
     setVista({ nombre: 'lista' })
+    invalidarCachesTrasCambio(vista.cliente.id, { conservar: [CLAVE_CLIENTES] })
     publicarLista(listaLocal().filter((item) => item.id !== vista.cliente.id))
     mostrar(vista.motivo === 'bloquear' ? 'Cliente bloqueado.' : 'Cliente eliminado.', 'ok')
   }
