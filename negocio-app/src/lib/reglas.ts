@@ -241,6 +241,18 @@ export function totalesCanastasAbiertas(
   return { total, saldo, prendas }
 }
 
+/** Tras editar o borrar un abono, Abonado y Saldo siguen el saldo a favor nuevo. El total no cambia. */
+export function canastaTrasCambioSaldoFavor<
+  T extends { total: number; saldoFavor: number; saldo: number },
+>(canasta: T, nuevoSaldoFavor: number): T {
+  const saldoFavor = redondear2(Math.max(0, nuevoSaldoFavor))
+  return {
+    ...canasta,
+    saldoFavor,
+    saldo: saldoPendiente(canasta.total, saldoFavor),
+  }
+}
+
 /**
  * Recalcula el saldo al corregir un abono ya guardado.
  * Null si el resultado sería negativo: no se devuelve dinero por debajo de cero.

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { ArrowDownAZ, ArrowDownWideNarrow, ArrowUpNarrowWide, ArrowLeft, CalendarArrowDown, CalendarArrowUp, ChevronDown, ChevronUp, Pencil, Trash2 } from 'lucide-react'
@@ -29,8 +29,9 @@ import {
 } from '../lib/cacheLectura.ts'
 import { subirAlInicio } from '../lib/dispositivo.ts'
 import { coincideCliente } from '../lib/busqueda.ts'
+import { validarAbono } from '../lib/clienteFormulario.ts'
 import { MENSAJE_FALLO_RED } from '../lib/conexion.ts'
-import { formatearDolares } from '../lib/dinero.ts'
+import { formatearDolares, redondear2 } from '../lib/dinero.ts'
 import { mensajeErrorDescarga } from '../lib/errores.ts'
 import { avisoPersistente } from '../lib/feedback.ts'
 import { canastaAbiertaDesdeEstado } from '../lib/navegacion.ts'
@@ -39,6 +40,7 @@ import { descargarReporteExcel } from '../lib/reporteCanastaExcel.ts'
 import { descargarReporteCanastas } from '../lib/reporteCanastaPdf.ts'
 import {
   ORDENES_CANASTA,
+  canastaTrasCambioSaldoFavor,
   ordenarCanastasAbiertas,
   totalesCanastasAbiertas,
   totalesSemana,
@@ -62,12 +64,27 @@ import {
   type TipoEnvio,
 } from '../services/envios.ts'
 import { borrarPedidoFecha } from '../services/canasta.ts'
-import { listarAbonosDeClientes, type Abono } from '../services/clientes.ts'
+import {
+  borrarAbono,
+  editarAbono,
+  listarAbonos,
+  listarAbonosDeClientes,
+  type Abono,
+  type Cliente,
+} from '../services/clientes.ts'
 
 type AvisoEstado = { texto: string; tono: 'ok' | 'error' }
 type PasoSelector = 'menu' | 'confirmar-envio' | 'confirmar-eliminar'
 type VistaCanasta = 'abiertas' | 'historial'
 type Selector = { clienteId: string; paso: PasoSelector }
+type AbonoEnCanasta = {
+  clienteId: string
+  clienteCodigo: string
+  clienteNombre: string | null
+  totalCanasta: number
+  abono: Abono
+}
+type DetalleAbonoGuardado = { cliente: Cliente; total: number; abonos: Abono[] }
 
 const botonBase =
   'toque-activo inline-flex touch-manipulation items-center justify-center rounded-full text-center [-webkit-tap-highlight-color:transparent] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black disabled:opacity-50'
@@ -148,6 +165,10 @@ export function Canasta() {
   const [pedidoEdicion, setPedidoEdicion] = useState<PedidoAEditar | null>(null)
   const [pedidoBorrar, setPedidoBorrar] = useState<PedidoAEditar | null>(null)
   const [borrandoPedido, setBorrandoPedido] = useState(false)
+  const [abonoEdicion, setAbonoEdicion] = useState<AbonoEnCanasta | null>(null)
+  const [abonoBorrar, setAbonoBorrar] = useState<AbonoEnCanasta | null>(null)
+  const [guardandoAbono, setGuardandoAbono] = useState(false)
+  const [borrandoAbono, setBorrandoAbono] = useState(false)
   const [menuVentaId, setMenuVentaId] = useState<string | null>(null)
   const [menuAbonoId, setMenuAbonoId] = useState<string | null>(null)
 
@@ -181,6 +202,49 @@ export function Canasta() {
     setPedidoBorrar(pedidoDesdeDia(canasta, dia))
   }
 
+  function abonoDesdeCanasta(canasta: CanastaAbierta, abono: Abono): AbonoEnCanasta {
+    return {
+      clienteId: canasta.clienteId,
+      clienteCodigo: canasta.codigo,
+      clienteNombre: canasta.nombre,
+      totalCanasta: canasta.total,
+      abono,
+    }
+  }
+
+  function abrirEdicionAbono(canasta: CanastaAbierta, abono: Abono) {
+    setAbonoBorrar(null)
+    setAbonoEdicion(abonoDesdeCanasta(canasta, abono))
+  }
+
+  function abrirBorradoAbono(canasta: CanastaAbierta, abono: Abono) {
+    setAbonoEdicion(null)
+    setAbonoBorrar(abonoDesdeCanasta(canasta, abono))
+  }
+
+  function aplicarAbonoEnCanasta(cliente: Cliente, total: number, abonos: Abono[]) {
+    setCanastas((actual) => {
+      const siguientes = actual.map((fila) =>
+        fila.clienteId === cliente.id ? canastaTrasCambioSaldoFavor(fila, cliente.saldo_favor) : fila,
+      )
+      reemplazarCache(CLAVE_CANASTAS, siguientes)
+      return siguientes
+    })
+    setAbonosPorCliente((actual) => {
+      const siguientes = { ...actual, [cliente.id]: abonos }
+      reemplazarCache(CLAVE_ABONOS_CANASTA, siguientes)
+      setUltimosAbonos(fechasDeAbonos(siguientes))
+      return siguientes
+    })
+    setErrorAbonos(false)
+    const previo = leerCache<DetalleAbonoGuardado>(claveDetalleAbono(cliente.id))
+    reemplazarCache(claveDetalleAbono(cliente.id), {
+      cliente,
+      total: previo?.total ?? total,
+      abonos,
+    })
+  }
+
   async function confirmarBorradoPedido() {
     if (!pedidoBorrar || borrandoPedido) return
     if (!enLinea) {
@@ -198,6 +262,68 @@ export function Canasta() {
     setPedidoBorrar(null)
     mostrar('Compra borrada.', 'ok')
     setRecarga((valor) => valor + 1)
+  }
+
+  async function guardarEdicionAbono(monto: number): Promise<string | null> {
+    if (!abonoEdicion || guardandoAbono) {
+      return 'No se pudo guardar el abono. Inténtalo de nuevo.'
+    }
+    if (!enLinea) return MENSAJE_FALLO_RED
+    setGuardandoAbono(true)
+    const resultado = await editarAbono(
+      abonoEdicion.clienteId,
+      abonoEdicion.abono.id,
+      monto,
+      abonoEdicion.abono.fecha,
+    )
+    if (!montado.current) return null
+    if (!resultado.ok) {
+      setGuardandoAbono(false)
+      return resultado.mensaje
+    }
+
+    const lista = await listarAbonos(abonoEdicion.clienteId)
+    if (!montado.current) return null
+    setGuardandoAbono(false)
+    const previo = leerCache<DetalleAbonoGuardado>(claveDetalleAbono(abonoEdicion.clienteId))
+    const abonos = lista.ok
+      ? lista.datos
+      : (abonosPorCliente[abonoEdicion.clienteId] ?? []).map((fila) =>
+          fila.id === abonoEdicion.abono.id ? { ...fila, monto } : fila,
+        )
+    aplicarAbonoEnCanasta(resultado.datos, abonoEdicion.totalCanasta, abonos)
+    setAbonoEdicion(null)
+    const reactivo = previo?.cliente.estado === 'inactivo' && resultado.datos.estado === 'activo'
+    mostrar(reactivo ? 'Abono actualizado. El cliente volvió a estar activo.' : 'Abono actualizado.', 'ok')
+    return null
+  }
+
+  async function confirmarBorradoAbono() {
+    if (!abonoBorrar || borrandoAbono) return
+    if (!enLinea) {
+      mostrar(MENSAJE_FALLO_RED, 'error')
+      return
+    }
+    setBorrandoAbono(true)
+    const resultado = await borrarAbono(abonoBorrar.clienteId, abonoBorrar.abono.id)
+    if (!montado.current) return
+    if (!resultado.ok) {
+      setBorrandoAbono(false)
+      mostrar(resultado.mensaje, 'error')
+      return
+    }
+
+    const lista = await listarAbonos(abonoBorrar.clienteId)
+    if (!montado.current) return
+    setBorrandoAbono(false)
+    const abonos = lista.ok
+      ? lista.datos
+      : (abonosPorCliente[abonoBorrar.clienteId] ?? []).filter(
+          (fila) => fila.id !== abonoBorrar.abono.id,
+        )
+    aplicarAbonoEnCanasta(resultado.datos, abonoBorrar.totalCanasta, abonos)
+    setAbonoBorrar(null)
+    mostrar('Abono borrado.', 'ok')
   }
 
   useEffect(() => {
@@ -539,6 +665,9 @@ export function Canasta() {
               onConfirmarEliminar={(canasta) => void confirmarEliminacion(canasta)}
               onEditarPedido={abrirEdicionPedido}
               onBorrarPedido={abrirBorradoPedido}
+              onEditarAbono={abrirEdicionAbono}
+              onBorrarAbono={abrirBorradoAbono}
+              abonosOcupados={guardandoAbono || borrandoAbono}
               onVenta={(id) => {
                 setMenuAbonoId(null)
                 setMenuVentaId(id)
@@ -576,6 +705,9 @@ export function Canasta() {
                   onConfirmarEliminar={() => void confirmarEliminacion(canasta)}
                   onEditarPedido={(dia) => abrirEdicionPedido(canasta, dia)}
                   onBorrarPedido={(dia) => abrirBorradoPedido(canasta, dia)}
+                  onEditarAbono={(abono) => abrirEdicionAbono(canasta, abono)}
+                  onBorrarAbono={(abono) => abrirBorradoAbono(canasta, abono)}
+                  abonosOcupados={guardandoAbono || borrandoAbono}
                   onVenta={() => {
                     setMenuAbonoId(null)
                     setMenuVentaId(canasta.clienteId)
@@ -625,6 +757,26 @@ export function Canasta() {
           if (!borrandoPedido) setPedidoBorrar(null)
         }}
         onConfirmar={() => void confirmarBorradoPedido()}
+      />
+
+      <PanelEditarAbono
+        item={abonoEdicion}
+        abierto={abonoEdicion != null}
+        ocupado={guardandoAbono}
+        onCerrar={() => {
+          if (!guardandoAbono) setAbonoEdicion(null)
+        }}
+        onGuardar={guardarEdicionAbono}
+      />
+
+      <ConfirmacionBorrarAbono
+        item={abonoBorrar}
+        abierto={abonoBorrar != null}
+        ocupado={borrandoAbono}
+        onCerrar={() => {
+          if (!borrandoAbono) setAbonoBorrar(null)
+        }}
+        onConfirmar={() => void confirmarBorradoAbono()}
       />
 
       <MenuInferior abierto={menuVentaId != null} etiqueta="Venta" onCerrar={cerrarMenuVenta}>
@@ -953,6 +1105,9 @@ function FilaCanasta({
   onConfirmarEliminar,
   onEditarPedido,
   onBorrarPedido,
+  onEditarAbono,
+  onBorrarAbono,
+  abonosOcupados = false,
   onVenta,
   onAbono,
 }: {
@@ -972,6 +1127,9 @@ function FilaCanasta({
   onConfirmarEliminar: () => void
   onEditarPedido?: (dia: GrupoDia) => void
   onBorrarPedido?: (dia: GrupoDia) => void
+  onEditarAbono?: (abono: Abono) => void
+  onBorrarAbono?: (abono: Abono) => void
+  abonosOcupados?: boolean
   onVenta: () => void
   onAbono: () => void
 }) {
@@ -1028,6 +1186,9 @@ function FilaCanasta({
             abonos={abonos}
             onEditarPedido={onEditarPedido}
             onBorrarPedido={onBorrarPedido}
+            onEditarAbono={onEditarAbono}
+            onBorrarAbono={onBorrarAbono}
+            abonosOcupados={ocupado || enviando || abonosOcupados}
           />
         </div>
       </PanelDesplegable>
@@ -1070,6 +1231,9 @@ function TablaCanastas({
   onConfirmarEliminar,
   onEditarPedido,
   onBorrarPedido,
+  onEditarAbono,
+  onBorrarAbono,
+  abonosOcupados = false,
   onVenta,
   onAbono,
 }: {
@@ -1090,6 +1254,9 @@ function TablaCanastas({
   onConfirmarEliminar: (canasta: CanastaAbierta) => void
   onEditarPedido?: (canasta: CanastaAbierta, dia: GrupoDia) => void
   onBorrarPedido?: (canasta: CanastaAbierta, dia: GrupoDia) => void
+  onEditarAbono?: (canasta: CanastaAbierta, abono: Abono) => void
+  onBorrarAbono?: (canasta: CanastaAbierta, abono: Abono) => void
+  abonosOcupados?: boolean
   onVenta: (id: string) => void
   onAbono: (id: string) => void
 }) {
@@ -1150,6 +1317,9 @@ function TablaCanastas({
                   onConfirmarEliminar={() => onConfirmarEliminar(canasta)}
                   onEditarPedido={(dia) => onEditarPedido?.(canasta, dia)}
                   onBorrarPedido={(dia) => onBorrarPedido?.(canasta, dia)}
+                  onEditarAbono={(abono) => onEditarAbono?.(canasta, abono)}
+                  onBorrarAbono={(abono) => onBorrarAbono?.(canasta, abono)}
+                  abonosOcupados={abonosOcupados}
                   onVenta={() => onVenta(canasta.clienteId)}
                   onAbono={() => onAbono(canasta.clienteId)}
                 />
@@ -1179,6 +1349,9 @@ function FilasTabla({
   onConfirmarEliminar,
   onEditarPedido,
   onBorrarPedido,
+  onEditarAbono,
+  onBorrarAbono,
+  abonosOcupados = false,
   onVenta,
   onAbono,
 }: {
@@ -1198,6 +1371,9 @@ function FilasTabla({
   onConfirmarEliminar: () => void
   onEditarPedido?: (dia: GrupoDia) => void
   onBorrarPedido?: (dia: GrupoDia) => void
+  onEditarAbono?: (abono: Abono) => void
+  onBorrarAbono?: (abono: Abono) => void
+  abonosOcupados?: boolean
   onVenta: () => void
   onAbono: () => void
 }) {
@@ -1272,6 +1448,9 @@ function FilasTabla({
             holgado
             onEditarPedido={onEditarPedido}
             onBorrarPedido={onBorrarPedido}
+            onEditarAbono={onEditarAbono}
+            onBorrarAbono={onBorrarAbono}
+            abonosOcupados={ocupado || enviando || abonosOcupados}
           />
         </div>
       </FilaTablaDesplegable>
@@ -1287,6 +1466,9 @@ function DetalleCanasta({
   holgado = false,
   onEditarPedido,
   onBorrarPedido,
+  onEditarAbono,
+  onBorrarAbono,
+  abonosOcupados = false,
 }: {
   id: string
   grupos: GrupoPrecio[]
@@ -1295,6 +1477,9 @@ function DetalleCanasta({
   holgado?: boolean
   onEditarPedido?: (dia: GrupoDia) => void
   onBorrarPedido?: (dia: GrupoDia) => void
+  onEditarAbono?: (abono: Abono) => void
+  onBorrarAbono?: (abono: Abono) => void
+  abonosOcupados?: boolean
 }) {
   return (
     <div
@@ -1318,17 +1503,38 @@ function DetalleCanasta({
         className={
           holgado
             ? 'min-w-0 border-l border-black/15 pl-6'
-            : 'min-w-[7.25rem] border-l border-black/10 pl-3'
+            : 'min-w-[8.75rem] max-w-[46%] border-l border-black/10 pl-3'
         }
       >
-        <ListaAbonos abonos={abonos} holgado={holgado} />
+        <ListaAbonos
+          abonos={abonos}
+          holgado={holgado}
+          ocupado={abonosOcupados}
+          onEditarAbono={onEditarAbono}
+          onBorrarAbono={onBorrarAbono}
+        />
       </div>
     </div>
   )
 }
 
-function ListaAbonos({ abonos, holgado = false }: { abonos: Abono[] | null; holgado?: boolean }) {
+function ListaAbonos({
+  abonos,
+  holgado = false,
+  ocupado = false,
+  onEditarAbono,
+  onBorrarAbono,
+}: {
+  abonos: Abono[] | null
+  holgado?: boolean
+  ocupado?: boolean
+  onEditarAbono?: (abono: Abono) => void
+  onBorrarAbono?: (abono: Abono) => void
+}) {
   const tituloId = useId()
+  const { enLinea } = useConexion()
+  const bloqueado = ocupado || !enLinea
+  const hayAcciones = onEditarAbono != null || onBorrarAbono != null
 
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-labelledby={tituloId}>
@@ -1344,12 +1550,49 @@ function ListaAbonos({ abonos, holgado = false }: { abonos: Abono[] | null; holg
           className={`flex flex-col overflow-y-auto ${holgado ? 'max-h-72 gap-1.5' : 'max-h-52 gap-2'}`}
         >
           {abonos.map((abono) => (
-            <li
-              key={abono.id}
-              className="flex items-baseline justify-between gap-3 text-base tabular-nums"
-            >
-              <span className="min-w-0 truncate text-black/70">{textoFecha(abono.fecha)}</span>
-              <span className="shrink-0">{formatearDolares(abono.monto)}</span>
+            <li key={abono.id} className={`flex flex-col ${holgado ? 'gap-1' : 'gap-1.5'}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-sm text-black/60">
+                  {textoFecha(abono.fecha)}
+                </span>
+                {hayAcciones ? (
+                  <span className="flex shrink-0 items-center gap-1">
+                    {onEditarAbono ? (
+                      <button
+                        type="button"
+                        aria-label={`Editar abono del ${textoFecha(abono.fecha)}`}
+                        disabled={bloqueado}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onEditarAbono(abono)
+                        }}
+                        className="inline-flex size-6 shrink-0 touch-manipulation items-center justify-center rounded-full bg-black/5 text-black hover:bg-black/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black disabled:opacity-50"
+                        title="Editar este abono"
+                      >
+                        <Pencil size={12} aria-hidden />
+                      </button>
+                    ) : null}
+                    {onBorrarAbono ? (
+                      <button
+                        type="button"
+                        aria-label={`Borrar abono del ${textoFecha(abono.fecha)}`}
+                        disabled={bloqueado}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onBorrarAbono(abono)
+                        }}
+                        className="inline-flex size-6 shrink-0 touch-manipulation items-center justify-center rounded-full bg-peligro/40 text-black hover:bg-peligro/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black disabled:opacity-50"
+                        title="Borrar este abono"
+                      >
+                        <Trash2 size={12} aria-hidden />
+                      </button>
+                    ) : null}
+                  </span>
+                ) : null}
+              </div>
+              <p className="flex items-baseline justify-between gap-2 text-base tabular-nums">
+                <span className="ml-auto shrink-0">{formatearDolares(abono.monto)}</span>
+              </p>
             </li>
           ))}
         </ul>
@@ -2116,6 +2359,249 @@ function ConfirmacionBorrarPedido({
                 className={`${boton} bg-borrar`}
               >
                 {ocupado ? 'Borrando…' : 'Borrar compra'}
+              </button>
+              <button
+                type="button"
+                disabled={ocupado}
+                onClick={onCerrar}
+                className={`${boton} bg-fondo`}
+              >
+                Cancelar
+              </button>
+            </div>
+          </motion.div>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>,
+    document.body,
+  )
+}
+
+function PanelEditarAbono({
+  item,
+  abierto,
+  ocupado,
+  onCerrar,
+  onGuardar,
+}: {
+  item: AbonoEnCanasta | null
+  abierto: boolean
+  ocupado: boolean
+  onCerrar: () => void
+  onGuardar: (monto: number) => Promise<string | null>
+}) {
+  const { enLinea } = useConexion()
+  const tituloId = useId()
+  const idMonto = useId()
+  const idError = useId()
+  const reducirMovimiento = useReducedMotion()
+  const transicion = reducirMovimiento ? ({ duration: 0 } as const) : transicionDesplegar
+  const [monto, setMonto] = useState('')
+  const [errorMonto, setErrorMonto] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!abierto || !item) return
+    setMonto(redondear2(item.abono.monto).toFixed(2))
+    setErrorMonto(null)
+  }, [abierto, item])
+
+  useEffect(() => {
+    if (!abierto) return
+    function alTecla(evento: KeyboardEvent) {
+      if (evento.key === 'Escape' && !ocupado) onCerrar()
+    }
+    window.addEventListener('keydown', alTecla)
+    return () => window.removeEventListener('keydown', alTecla)
+  }, [abierto, ocupado, onCerrar])
+
+  if (!item) return null
+  const abonoItem = item
+
+  async function enviar(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault()
+    if (ocupado) return
+    const validacion = validarAbono({ monto, fecha: abonoItem.abono.fecha })
+    if (!validacion.ok) {
+      setErrorMonto(validacion.errores.monto ?? 'El abono debe ser mayor que 0.')
+      return
+    }
+    if (!enLinea) {
+      setErrorMonto(MENSAJE_FALLO_RED)
+      return
+    }
+    const mensaje = await onGuardar(validacion.datos.monto)
+    if (mensaje) setErrorMonto(mensaje)
+  }
+
+  return createPortal(
+    <AnimatePresence>
+      {abierto ? (
+        <motion.div
+          key="modal-editar-abono"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={tituloId}
+          initial={reducirMovimiento ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={reducirMovimiento ? undefined : { opacity: 0 }}
+          transition={transicion}
+          className="fixed inset-0 z-50 flex items-end justify-center"
+        >
+          <button
+            type="button"
+            aria-label="Cerrar panel de edición"
+            disabled={ocupado}
+            onClick={() => {
+              if (!ocupado) onCerrar()
+            }}
+            className="absolute inset-0 bg-black/40"
+          />
+          <motion.form
+            noValidate
+            onSubmit={enviar}
+            initial={reducirMovimiento ? false : { opacity: 0, y: 28 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reducirMovimiento ? undefined : { opacity: 0, y: 28 }}
+            transition={transicion}
+            className="relative z-10 flex w-full max-w-lg flex-col gap-4 rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl"
+          >
+            <div>
+              <h2 id={tituloId} className="text-lg font-bold tracking-tight">
+                Editar abono
+              </h2>
+              <p className="text-sm text-black/70">
+                <span className="font-semibold uppercase">{abonoItem.clienteCodigo}</span>
+                {abonoItem.clienteNombre ? ` · ${abonoItem.clienteNombre}` : ''}
+                {` · ${textoFecha(abonoItem.abono.fecha)}`}
+              </p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <label className="text-sm" htmlFor={idMonto}>
+                Monto
+              </label>
+              <input
+                id={idMonto}
+                name="monto"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                value={monto}
+                disabled={ocupado}
+                aria-invalid={errorMonto ? true : undefined}
+                aria-describedby={errorMonto ? idError : undefined}
+                onChange={(evento) => {
+                  setMonto(evento.target.value)
+                  setErrorMonto(null)
+                }}
+                className="min-h-12 rounded-full bg-fondo px-5 py-3 text-base outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black disabled:opacity-50"
+              />
+              {errorMonto ? (
+                <p id={idError} role="alert" className="text-sm">
+                  {errorMonto}
+                </p>
+              ) : null}
+            </div>
+            <div className="flex flex-col gap-2">
+              <button
+                type="submit"
+                disabled={ocupado || !enLinea}
+                className={`${boton} bg-black text-white hover:bg-black/85`}
+              >
+                {ocupado ? 'Guardando…' : 'Guardar cambios'}
+              </button>
+              <button
+                type="button"
+                disabled={ocupado}
+                onClick={onCerrar}
+                className={`${boton} bg-fondo`}
+              >
+                Cancelar
+              </button>
+            </div>
+          </motion.form>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>,
+    document.body,
+  )
+}
+
+function ConfirmacionBorrarAbono({
+  item,
+  abierto,
+  ocupado,
+  onCerrar,
+  onConfirmar,
+}: {
+  item: AbonoEnCanasta | null
+  abierto: boolean
+  ocupado: boolean
+  onCerrar: () => void
+  onConfirmar: () => void
+}) {
+  const { enLinea } = useConexion()
+  const tituloId = useId()
+  const reducirMovimiento = useReducedMotion()
+  const transicion = reducirMovimiento ? ({ duration: 0 } as const) : transicionDesplegar
+
+  useEffect(() => {
+    if (!abierto) return
+    function alTecla(evento: KeyboardEvent) {
+      if (evento.key === 'Escape' && !ocupado) onCerrar()
+    }
+    window.addEventListener('keydown', alTecla)
+    return () => window.removeEventListener('keydown', alTecla)
+  }, [abierto, ocupado, onCerrar])
+
+  if (!item) return null
+
+  return createPortal(
+    <AnimatePresence>
+      {abierto ? (
+        <motion.div
+          key="modal-borrar-abono"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={tituloId}
+          initial={reducirMovimiento ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={reducirMovimiento ? undefined : { opacity: 0 }}
+          transition={transicion}
+          className="fixed inset-0 z-50 flex items-end justify-center"
+        >
+          <button
+            type="button"
+            aria-label="Cerrar confirmación"
+            disabled={ocupado}
+            onClick={() => {
+              if (!ocupado) onCerrar()
+            }}
+            className="absolute inset-0 bg-black/40"
+          />
+          <motion.div
+            initial={reducirMovimiento ? false : { opacity: 0, y: 28 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reducirMovimiento ? undefined : { opacity: 0, y: 28 }}
+            transition={transicion}
+            className="relative z-10 flex w-full max-w-lg flex-col gap-4 rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl"
+          >
+            <h2 id={tituloId} className="text-lg font-bold tracking-tight">
+              ¿Borrar este abono?
+            </h2>
+            <p className="text-sm text-black/70">
+              <span className="font-semibold uppercase">{item.clienteCodigo}</span>
+              {item.clienteNombre ? ` · ${item.clienteNombre}` : ''}
+              {` · ${textoFecha(item.abono.fecha)}`}
+              {` · ${formatearDolares(item.abono.monto)}`}
+            </p>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={ocupado || !enLinea}
+                onClick={onConfirmar}
+                className={`${boton} bg-borrar`}
+              >
+                {ocupado ? 'Borrando…' : 'Borrar abono'}
               </button>
               <button
                 type="button"
