@@ -40,6 +40,7 @@ import { descargarReporteExcel } from '../lib/reporteCanastaExcel.ts'
 import { descargarReporteCanastas } from '../lib/reporteCanastaPdf.ts'
 import {
   ORDENES_CANASTA,
+  canastaConAbonosListados,
   canastaTrasCambioSaldoFavor,
   ordenarCanastasAbiertas,
   totalesCanastasAbiertas,
@@ -538,14 +539,24 @@ export function Canasta() {
   }
 
   const ocupado = enviandoId !== null
-  const resumenAbiertas = totalesCanastasAbiertas(canastas)
+  const canastasMostradas = useMemo(
+    () =>
+      canastas.map((canasta) =>
+        canastaConAbonosListados(
+          canasta,
+          errorAbonos ? null : (abonosPorCliente[canasta.clienteId] ?? []),
+        ),
+      ),
+    [abonosPorCliente, canastas, errorAbonos],
+  )
+  const resumenAbiertas = totalesCanastasAbiertas(canastasMostradas)
   const canastasVisibles = useMemo(
     () =>
       ordenarCanastasAbiertas(
-        canastas.filter((canasta) => coincideCliente(busqueda, canasta.codigo, canasta.nombre)),
+        canastasMostradas.filter((canasta) => coincideCliente(busqueda, canasta.codigo, canasta.nombre)),
         orden,
       ),
-    [busqueda, canastas, orden],
+    [busqueda, canastasMostradas, orden],
   )
   const enviosVisibles = envios.filter((envio) => coincideCliente(busqueda, envio.codigo, null))
 
@@ -560,7 +571,11 @@ export function Canasta() {
   }
 
   function filasReporte(rango: RangoFechasReporte | null) {
-    return armarReporteCanasta(ordenarCanastasAbiertas(canastas, orden), abonosPorCliente, rango)
+    return armarReporteCanasta(
+      ordenarCanastasAbiertas(canastasMostradas, orden),
+      abonosPorCliente,
+      rango,
+    )
   }
 
   function descargarReporte(formato: 'pdf' | 'excel', rango: RangoFechasReporte | null) {

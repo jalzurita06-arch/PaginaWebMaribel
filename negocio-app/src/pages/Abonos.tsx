@@ -20,7 +20,13 @@ import { avisoPersistente } from '../lib/feedback.ts'
 import { useDatos } from '../lib/useDatos.ts'
 import { estadoCanastaAbierta, vieneDeCanasta } from '../lib/navegacion.ts'
 import { formatearDolares } from '../lib/dinero.ts'
-import { excedenteAbono, mensajeAbonoRegistrado, saldoPendiente, totalCanasta } from '../lib/reglas.ts'
+import {
+  abonadoDeCanasta,
+  excedenteAbono,
+  mensajeAbonoRegistrado,
+  saldoPendiente,
+  totalCanasta,
+} from '../lib/reglas.ts'
 import {
   agregarAbono,
   borrarAbono,
@@ -609,11 +615,17 @@ function DetalleAbono({
           ) : null}
           <dl className="flex flex-col gap-4">
             <Monto etiqueta="Total de la canasta" valor={total} />
-            <Monto etiqueta="Abonado" valor={cliente.saldo_favor} />
+            <Monto
+              etiqueta="Abonado"
+              valor={abonadoDeCanasta(cliente.saldo_favor, errorAbonos ? null : abonos)}
+            />
             <div className="border-t border-black/40" role="separator" />
             <Monto
               etiqueta="Saldo pendiente"
-              valor={saldoPendiente(total, cliente.saldo_favor)}
+              valor={saldoPendiente(
+                total,
+                abonadoDeCanasta(cliente.saldo_favor, errorAbonos ? null : abonos),
+              )}
               destacado
             />
           </dl>

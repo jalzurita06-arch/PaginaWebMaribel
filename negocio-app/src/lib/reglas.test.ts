@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   agruparPorDia,
   agruparPorPrecio,
+  abonadoDeCanasta,
   abonoTrasCerrarCanasta,
   calcularEnvio,
+  canastaConAbonosListados,
   canastaTrasCambioSaldoFavor,
   cierreAlEliminarCanasta,
   excedenteAbono,
@@ -15,6 +17,7 @@ import {
   saldoPendiente,
   saldoTrasEditarAbono,
   sumarAbono,
+  totalAbonado,
   totalCanasta,
   totalesCanastasAbiertas,
   totalesSemana,
@@ -404,5 +407,32 @@ describe('canastaTrasCambioSaldoFavor', () => {
       saldoFavor: 0,
       saldo: 20,
     })
+  })
+})
+
+describe('abonadoDeCanasta', () => {
+  it('suma los abonos listados aunque el saldo a favor no coincida', () => {
+    expect(totalAbonado([{ monto: 25 }, { monto: 40 }])).toBe(65)
+    expect(abonadoDeCanasta(21.5, [{ monto: 25 }, { monto: 40 }])).toBe(65)
+    expect(
+      canastaConAbonosListados(
+        { total: 73.5, saldoFavor: 21.5, saldo: 52 },
+        [{ monto: 25 }, { monto: 40 }],
+      ),
+    ).toEqual({ total: 73.5, saldoFavor: 65, saldo: 8.5 })
+  })
+
+  it('si no hay lista, deja el saldo a favor', () => {
+    expect(abonadoDeCanasta(21.5, null)).toBe(21.5)
+    expect(abonadoDeCanasta(21.5, [])).toBe(21.5)
+    expect(canastaConAbonosListados({ total: 73.5, saldoFavor: 21.5, saldo: 52 }, [])).toEqual({
+      total: 73.5,
+      saldoFavor: 21.5,
+      saldo: 52,
+    })
+  })
+
+  it('no suma montos negativos y redondea a centavos', () => {
+    expect(totalAbonado([{ monto: 1.005 }, { monto: -4 }, { monto: 0.2 }])).toBe(1.21)
   })
 })

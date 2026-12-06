@@ -253,6 +253,33 @@ export function canastaTrasCambioSaldoFavor<
   }
 }
 
+/** Suma los abonos listados. Cada monto se redondea y no resta. */
+export function totalAbonado(abonos: { monto: number }[]): number {
+  return redondear2(
+    abonos.reduce((suma, abono) => suma + redondear2(Math.max(0, abono.monto)), 0),
+  )
+}
+
+/**
+ * Lo que se muestra como Abonado junto a la lista.
+ * Si hay abonos, es su suma (regla 5: el historial actual es el dinero abonado).
+ * Si la lista no cargó o está vacía, se usa el saldo a favor.
+ */
+export function abonadoDeCanasta(
+  saldoFavor: number,
+  abonos: { monto: number }[] | null,
+): number {
+  const favor = redondear2(Math.max(0, saldoFavor))
+  if (abonos == null || abonos.length === 0) return favor
+  return totalAbonado(abonos)
+}
+
+export function canastaConAbonosListados<
+  T extends { total: number; saldoFavor: number; saldo: number },
+>(canasta: T, abonos: { monto: number }[] | null): T {
+  return canastaTrasCambioSaldoFavor(canasta, abonadoDeCanasta(canasta.saldoFavor, abonos))
+}
+
 /**
  * Recalcula el saldo al corregir un abono ya guardado.
  * Null si el resultado sería negativo: no se devuelve dinero por debajo de cero.

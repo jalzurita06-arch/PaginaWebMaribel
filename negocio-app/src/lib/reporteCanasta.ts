@@ -1,5 +1,5 @@
 import { redondear2 } from './dinero.ts'
-import { fechaDiaLocal, type GrupoDia } from './reglas.ts'
+import { abonadoDeCanasta, fechaDiaLocal, saldoPendiente, type GrupoDia } from './reglas.ts'
 
 export type RangoFechasReporte = {
   desde: string
@@ -86,6 +86,7 @@ export function armarReporteCanasta(
     if (rango && dias.length === 0) return []
     const abonos = abonosPorCliente[canasta.clienteId] ?? []
     const ultima = dias.find((dia) => dia.fecha)?.fecha ?? ''
+    const abonado = abonadoDeCanasta(canasta.saldoFavor, abonos)
     return [
       {
         codigo: canasta.codigo,
@@ -95,8 +96,8 @@ export function armarReporteCanasta(
         total: rango
           ? redondear2(dias.reduce((suma, dia) => suma + redondear2(dia.total), 0))
           : canasta.total,
-        abonado: canasta.saldoFavor,
-        saldo: canasta.saldo,
+        abonado,
+        saldo: saldoPendiente(canasta.total, abonado),
         montos: abonos.map((abono) => abono.monto),
         sinAbonos: abonos.length === 0,
       },
